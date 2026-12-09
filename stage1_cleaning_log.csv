@@ -1,0 +1,7 @@
+step,rows_before,rows_after,rows_removed
+1. Raw file loaded,115890,115890,0
+"2. Scope filter (Selangor, 2021-2026)",115890,115890,0
+3. Remove exact duplicates,115890,115637,253
+5. Drop rows missing key fields,115637,115637,0
+6a. Remove price <= 1000 or area <= 0,115637,115637,0
+"6b. Remove 3xIQR extremes (log, by type)",115637,113972,1665
