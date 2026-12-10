@@ -1,0 +1,352 @@
+---
+title: "Understanding and Predicting Property Transaction Prices in Selangor "
+author:
+  - "Group 2"
+  - "NUR ARINA BINTI YAHYA (17088145)"
+  - "NUR'IRFAN BIN SAZALI (24068503)"
+  - "HANI SUHAILAH BINTI SALEH (25120665)"
+  - "MAISARAH BINTI MAMAT (17068936)"
+  - "NURUL INSYIRAH BINTI MOHAMAD RADZI (26063152)"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+#install.packages(c("rmarkdown", "knitr", "dplyr", "stringr", "lubridate", "tidyr", "janitor", "ggplot2"))
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(dplyr); library(stringr); library(lubridate)
+library(tidyr); library(janitor); library(ggplot2); library(knitr)
+```
+
+# Introduction
+
+Selangor is one of Malaysia's most populated states and an important
+centre for economic activities. Its property market reflects the state's
+urban development and housing demand. From 2021 to 2026, property prices
+have changed due to factors such as the post-pandemic recovery, interest
+rates, and infrastructure development. With more than 140,000
+transaction records, data science techniques can help analyse market
+trends, predict property prices, and identify areas with potential
+growth.
+
+The dataset is obtained from Malaysia’s National Property Information
+Centre (NAPIC), containing 140,516 records and 13 columns. It includes
+information such as property type, location, tenure, land and floor
+area, unit level, transaction date, and transaction price.
+
+## Research Questions
+
+1.  **Regression:** Can property transaction prices in Selangor be
+    accurately predicted using property type, district, size, unit
+    level, and tenure?
+2.  **Clustering:** Which districts in Selangor represent high-activity
+    property hotspots characterized by high transaction volume and rapid
+    price growth?
+
+## Objectives
+
+1.  To explore the cleaned data of Selangor property transaction data
+    (2021-2026) to identify market trends.
+2.  To develop a Linear Regression model to predict property transaction
+    prices using relevant features.
+3.  To identify potential real estate hotspots across Selangor districts
+    via K-Means Clustering.
+
+# Data Description
+
+# Data Cleaning and Preparation
+
+Stage 1 removed structural problems: file encoding, duplicates, numeric
+conversion, missing key fields and extreme outliers. Stage 2 prepares
+the cleaned data for the two research questions.The two questions need
+different data shapes. Q1 needs **one row per transaction**. Q2 needs
+**one row per district**. Stage 1 therefore produce 1 dataset and Stage
+2 produces two datasets.
+
+## Stage 1
+
+## Stage 2
+
+### Step 1: Load the Stage 1 output
+
+```{r load}
+df <- readRDS("stage1_clean.rds")
+dim(df)
+glimpse(df)
+```
+
+**What I did:** Loaded the cleaned dataset `stage1_clean.rds` produced
+from Stage 1.
+
+**Why:** To check whether the dataset was loaded correctly and make sure
+the number of rows and column types were as expected before proceeding.
+
+**Result:** The dataset contains `r format(nrow(df), big.mark = ",")`
+rows and `r ncol(df)` columns, same as the Stage 1 output.
+
+### Step 2: Text cleanup
+
+```{r text-cleanup}
+# (a) labels that differ only by capitalisation (all should be 0)
+sapply(df[c("property_type", "district", "mukim", "tenure")],
+       function(x) n_distinct(x) - n_distinct(str_to_lower(x)))
+kable(tabyl(df, tenure))
+kable(tabyl(df, district))
+
+# (b) free-text columns: one case so "JLN" and "Jln" match
+df <- df %>% mutate(across(c(scheme_name, road_name),
+                           ~ str_to_upper(str_squish(.x))))
+
+# (c) title case for district and mukim (presentation only)
+df <- df %>% mutate(across(c(district, mukim),
+                           ~ factor(str_to_title(as.character(.x)))))
+
+```
+
+**What I did:** Checked the text columns for inconsistent
+capitalisation, changed `scheme_name` and `road_name` to uppercase, and
+formatted `district` and `mukim` into title case.
+
+**Why:** R treats labels that differ in capitalisation (for example,
+"Klang" and "klang") as separate categories. Such duplication would
+distort frequency counts and the estimated regression coefficients.
+Empty spaces has already been removed in Stage 1, so this step primarily
+verifies the consistency of the labels.
+
+**Result:** The check returns 0 for every column, so no labels needed
+merging. The data has `r n_distinct(df$district)` districts,
+`r n_distinct(df$property_type)` property types and
+`r n_distinct(df$tenure)` tenure types.
+
+All eleven property types were retained as separate categories rather
+than being grouped (for example, into "Terrace" and "Condominium").
+Types such as Flat and Low-Cost Flat differ substantially in price, and
+merging them would remove this variation from the regression model.
+
+### Step 3: Floor level bands
+
+```{r level-band}
+strata_types <- c("Condominium/Apartment", "Flat", "Low-Cost Flat", "Town House")
+
+df <- df %>%
+  mutate(
+    lvl      = str_to_upper(unit_level),
+    lvl      = if_else(lvl %in% c("G", "LG", "UG"), "0", lvl),
+    floor_no = as.numeric(str_extract(lvl, "^\\d+")),
+    level_band = case_when(
+      !(property_type %in% strata_types) ~ "Landed",
+      is.na(floor_no)                    ~ "Unknown",
+      floor_no == 0                      ~ "Ground",
+      floor_no <= 5                      ~ "1-5",
+      floor_no <= 10                     ~ "6-10",
+      TRUE                               ~ "11+"),
+    level_band = factor(level_band,
+                        levels = c("Landed", "Ground", "1-5", "6-10", "11+", "Unknown"))
+  ) %>%
+  select(-lvl, -floor_no)
+
+kable(count(df, level_band))
+```
+
+```{r level-plot, fig.height=3.5}
+ggplot(count(df, level_band), aes(level_band, n)) +
+  geom_col(fill = "steelblue") +
+  labs(x = "Level band", y = "Transactions", title = "Transactions by floor level band")
+```
+
+**What I did:** The unit level, originally recorded as free text, was
+converted into six categories: Landed, Ground, 1-5, 6-10, 11+ and
+Unknown. The values `G`, `LG` and `UG` were coded as Ground, letter
+suffixes were removed (for example, `3A` was treated as floor 3), and
+for ranges the first floor was used (for example, `2&3` was treated as
+floor 2).
+
+**Why:** The unit level is recorded only for strata properties
+(condominium, flat, low-cost flat and town house) and is empty for
+landed properties. Retaining missing values would cause a regression
+model to exclude nearly all landed properties. Assigning these records
+to a separate "Landed" category preserves them in the analysis. In
+addition, the raw values are inconsistent, and using each distinct value
+as a category would produce an excessive number of levels with few
+observations. Grouping them into bands yields a parsimonious and
+interpretable predictor.
+
+**Result:** A total of
+`r format(sum(df$level_band == "Landed"), big.mark = ",")` records were
+classified as Landed. Only `r sum(df$level_band == "Unknown")` strata
+records could not be assigned a floor level, so the large majority of
+strata records were successfully classified.
+
+### Step 4: Q1 dataset (regression, one row per transaction)
+
+```{r q1}
+q1 <- df %>%
+  select(log_price, price, property_type, district, log_land_area, land_area,
+         level_band, tenure, year) %>%
+  mutate(tenure = droplevels(tenure))
+
+stopifnot(!anyNA(q1))
+str(q1)
+summary(q1)
+```
+
+```{r q1-plot, fig.height=3.5}
+ggplot(q1, aes(price)) + geom_histogram(bins = 60) + labs(title = "Price (RM): right-skewed") -> p1
+
+ggplot(q1, aes(log_price)) + geom_histogram(bins = 60) + labs(title = "log(price): closer to symmetric") -> p2
+
+p1; p2
+```
+
+**What I did:** The variables required for the regression analysis were
+selected. The response variable is `log_price`, and the predictors are
+property type, district, land/parcel area, level band, tenure and year.
+
+**Why:**
+
+- *Log price.* Transaction prices are strongly right-skewed (see the
+  first histogram), which violates the distributional assumptions of
+  linear regression. The logarithmic transformation produces a more
+  symmetric distribution, and the coefficients can then be interpreted
+  as approximate percentage differences in price.
+
+- *size.* Land/parcel area was used because the main floor area is
+  missing for all strata properties. This absence is structural rather
+  than an error in the data. The variable represents land area for
+  landed properties and parcel area for strata properties.
+
+- *Year.* The transaction year was included to account for changes in
+  the market over time.
+
+- *Exclusion of price-derived variables.* The original `price` variable
+  was retained only to convert predictions back to Ringgit Malaysia. It
+  must not be used as a predictor, as this would introduce data leakage.
+  The same restriction applies to price per square metre.
+
+**Result:** The Q1 dataset contains `r format(nrow(q1), big.mark = ",")`
+records with no missing values.
+
+### Step 5: Q2 dataset (clustering, one row per district)
+
+```{r q2}
+yearly <- df %>%
+  mutate(price_per_sqm = price / land_area) %>%
+  group_by(district, year) %>%
+  summarise(n = n(), median_psm = median(price_per_sqm), .groups = "drop")
+
+kable(yearly %>% select(-median_psm) %>% pivot_wider(names_from = year, values_from = n),
+      caption = "Transactions per district per year")
+
+make_q2 <- function(start_year, end_year) {
+  yearly %>%
+    group_by(district) %>%
+    summarise(
+      volume = sum(n),
+      price_growth = (median_psm[year == end_year] /
+                        median_psm[year == start_year])^
+        (1 / (end_year - start_year)) - 1,
+      .groups = "drop") %>%
+    mutate(log_volume    = log(volume),
+           volume_scaled = as.numeric(scale(log_volume)),
+           growth_scaled = as.numeric(scale(price_growth)))
+}
+
+q2     <- make_q2(2021, 2025)
+q2_alt <- make_q2(2022, 2024)
+stopifnot(!anyNA(q2$price_growth))
+
+kable(arrange(q2, desc(volume)), digits = 3, caption = "Window 2021-2025")
+kable(arrange(q2_alt, desc(volume)), digits = 3, caption = "Window 2022-2024")
+```
+
+```{r q2-plot, fig.height=4}
+ggplot(q2, aes(volume, price_growth, label = district)) +
+  geom_point(size = 3) + geom_text(vjust = -0.8, size = 3) +
+  scale_x_log10() +
+  labs(x = "Total transactions (log scale)", y = "Annual price growth",
+       title = "Volume vs price growth by district (2021-2025)")
+```
+
+**What I did:** The transaction records were aggregated to one row per
+district, containing the total transaction volume and the compound
+annual growth rate of the median price per square metre.
+
+**Why:**
+
+- *Unit of analysis.* Clustering compares districts rather than
+  individual transactions; hence the data must be aggregated at the
+  district level.
+- *Transaction volume.* The total number of transactions was used as a
+  measure of market activity.
+- *Price growth.* The compound annual change in the *median* price per
+  sq.m between the start and end year was used. The median is less
+  sensitive to a small number of very expensive transactions, and price
+  per sq.m allows districts to be compared irrespective of property
+  size.
+- *Logarithm and scaling.* Transaction volume differs by orders of
+  magnitude between districts (tens of thousands in Petaling compared
+  with fewer than one thousand in Sabak Bernam). Without a logarithmic
+  transformation, volume would dominate the K-Means distance
+  calculation. Standardisation places volume and growth on a comparable
+  scale, as K-Means is based on Euclidean distance.
+- *Alternative time window.* The monthly counts in Stage 1 indicated
+  months with substantially fewer records, particularly in early 2021
+  and from late 2024 onwards. A second dataset covering 2022-2024 was
+  therefore constructed to assess whether the results are sensitive to
+  the choice of window.
+
+**Result:** The two tables above allow the sensitivity of the district
+ranking to the chosen window to be assessed. The selected window is
+stated as an assumption of the analysis and should be agreed upon before
+clustering is performed.
+
+### Step 6: Before and after summary
+
+```{r summary}
+s1_log <- read.csv("stage1_cleaning_log.csv")
+kable(s1_log, caption = "Rows removed at each Stage 1 step")
+
+s1 <- readRDS("stage1_clean.rds")
+count_na <- function(d) sum(is.na(d))
+summary_tbl <- tibble(
+  dataset = c("Raw (after reading)", "Stage 1 clean", "Q1 final", "Q2 final"),
+  rows    = c(s1_log$rows_before[1], nrow(s1), nrow(q1), nrow(q2)),
+  columns = c(13, ncol(s1), ncol(q1), ncol(q2)),
+  missing_cells = c(NA, count_na(s1), count_na(q1), count_na(q2)))
+kable(summary_tbl, caption = "Dimensions: raw vs final")
+
+summary(q1$price)
+```
+
+**What I did:** compared the raw and final datasets.
+
+**Why:** it shows how much cleaning changed the data, and that the final
+data matches the research design. The raw file has
+`r format(s1_log$rows_before[1], big.mark = ",")` rows, which exceeds
+the 100,000-row requirement. The cleaned Q1 dataset keeps
+`r format(nrow(q1), big.mark = ",")` rows (about
+`r round(100 * nrow(q1) / s1_log$rows_before[1], 1)`% of the raw data).
+
+### Output files
+
+```{r save, eval=FALSE}
+saveRDS(q1, "q1_regression.rds");  write.csv(q1, "q1_regression.csv", row.names = FALSE)
+saveRDS(q2, "q2_district.rds");    write.csv(q2, "q2_district.csv", row.names = FALSE)
+write.csv(q2_alt, "q2_district_2022_2024.csv", row.names = FALSE)
+write.csv(yearly, "q2_yearly.csv", row.names = FALSE)
+write.csv(summary_tbl, "stage2_summary.csv", row.names = FALSE)
+```
+
+# Modelling
+
+## Regression (Q1)
+
+## Clustering (Q2)
+
+# Conclusion
