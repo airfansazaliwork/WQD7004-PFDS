@@ -18,10 +18,10 @@ editor_options:
 ---
 
 ```{r setup, include=FALSE}
-#install.packages(c("rmarkdown", "knitr", "dplyr", "stringr", "lubridate", "tidyr", "janitor", "ggplot2"))
+#install.packages(c("rmarkdown", "knitr", "dplyr", "stringr", "lubridate", "tidyr", "janitor", "ggplot2", "ggrepel"))
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 library(dplyr); library(stringr); library(lubridate)
-library(tidyr); library(janitor); library(ggplot2); library(knitr)
+library(tidyr); library(janitor); library(ggplot2); library(knitr) ; library(ggrepel)
 ```
 
 # Introduction
@@ -100,12 +100,10 @@ kable(tabyl(df, tenure))
 kable(tabyl(df, district))
 
 # (b) free-text columns: one case so "JLN" and "Jln" match
-df <- df %>% mutate(across(c(scheme_name, road_name),
-                           ~ str_to_upper(str_squish(.x))))
+df <- df %>% mutate(across(c(scheme_name, road_name), ~ str_to_upper(str_squish(.x))))
 
 # (c) title case for district and mukim (presentation only)
-df <- df %>% mutate(across(c(district, mukim),
-                           ~ factor(str_to_title(as.character(.x)))))
+df <- df %>% mutate(across(c(district, mukim), ~ factor(str_to_title(as.character(.x)))))
 
 ```
 
@@ -148,16 +146,46 @@ df <- df %>%
       TRUE                               ~ "11+"),
     level_band = factor(level_band,
                         levels = c("Landed", "Ground", "1-5", "6-10", "11+", "Unknown"))
-  ) %>%
-  select(-lvl, -floor_no)
+  ) %>% select(-lvl, -floor_no)
 
-kable(count(df, level_band))
+
 ```
 
-```{r level-plot, fig.height=3.5}
-ggplot(count(df, level_band), aes(level_band, n)) +
-  geom_col(fill = "steelblue") +
-  labs(x = "Level band", y = "Transactions", title = "Transactions by floor level band")
+```{r level-plot, fig.height=4.5, fig.width=8}
+ggplot(count(df, level_band),
+        aes(x = reorder(level_band, n), y = n)) +
+   geom_col(fill = "#A65628", width = 0.7) +
+   geom_text(
+     aes(label = scales::comma(n)),
+     hjust = -0.15,
+     size = 3.5,
+     color = "#333333"
+   ) +
+   coord_flip() +
+   scale_y_continuous(
+     labels = scales::comma,
+     expand = expansion(mult = c(0, 0.12))
+   ) +
+   labs(
+     title = "Transactions by Floor Level Band",
+     subtitle = "Distribution of property transactions by floor level",
+     x = NULL,
+     y = "Number of Transactions"
+   ) +
+   theme_minimal() +
+   theme(
+     plot.title = element_text(
+       face = "bold",
+     ),
+     plot.subtitle = element_text(
+       size = 10,
+       color = "grey40"
+     ),
+     axis.title.x = element_text(
+       face = "bold",
+     ),
+     plot.title.position = "plot"
+   )
 ```
 
 **What I did:** The unit level, originally recorded as free text, was
@@ -194,12 +222,61 @@ q1 <- df %>%
 stopifnot(!anyNA(q1))
 str(q1)
 summary(q1)
+
 ```
 
-```{r q1-plot, fig.height=3.5}
-ggplot(q1, aes(price)) + geom_histogram(bins = 60) + labs(title = "Price (RM): right-skewed") -> p1
+```{r q1-plot, fig.height=3.5, fig.width=8}
+med_price <- median(q1$price)
+p1 <- ggplot(q1, aes(price)) +
+  geom_histogram(bins = 60, fill = "#2C5E8A", color = "grey", linewidth = 0.2) +
+  geom_vline(xintercept = med_price, color = "#D95F02", linetype = "dashed", linewidth = 0.8) +
+  annotate(
+    "text",
+    x = med_price,
+    y = Inf,
+    label = paste0("Median: RM ", format(round(med_price), big.mark = ",")),
+    vjust = 1.3,
+    hjust = -0.05,
+    color = "#D95F02",
+    fontface = "bold",
+    size = 3.5
+  ) +
+  scale_x_continuous(labels = function(x) paste0(x / 1e6, "M")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) + # Adds 12% space at the top for the label
+  coord_cartesian(clip = "off") +
+  labs(
+    title = "Price (RM): right-skewed",
+    x = "Price (RM)",
+    y = "Count"
+  ) +
+  theme_classic() +
+  theme(plot.title = element_text(face = "bold"))
 
-ggplot(q1, aes(log_price)) + geom_histogram(bins = 60) + labs(title = "log(price): closer to symmetric") -> p2
+med_log_price <- median(q1$log_price)
+p2 <- ggplot(q1, aes(log_price)) +
+  geom_histogram(bins = 60, fill = "#2A8C7A", color = "grey", linewidth = 0.2) +
+  geom_vline(xintercept = med_log_price, color = "#D95F02", linetype = "dashed", linewidth = 0.8) +
+  annotate(
+    "text",
+    x = med_log_price,
+    y = Inf,
+    label = paste0("Median: ", round(med_log_price, 2)),
+    vjust = 1.3,
+    hjust = -0.08, 
+    color = "#D95F02",
+    fontface = "bold",
+    size = 3.5
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(
+    title = "log(price): closer to symmetric",
+    x = "log(Price)",
+    y = "Count"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(face = "bold")
+  )
 
 p1; p2
 ```
@@ -229,8 +306,14 @@ property type, district, land/parcel area, level band, tenure and year.
   must not be used as a predictor, as this would introduce data leakage.
   The same restriction applies to price per square metre.
 
-**Result:** The Q1 dataset contains `r format(nrow(q1), big.mark = ",")`
-records with no missing values.
+**Result:** The final Q1 dataset contains
+**`r format(nrow(q1), big.mark = ",")` complete records** with no
+missing values, ready for regression modeling. As shown in the
+histograms, the log transformation successfully converted the heavily
+right-skewed raw prices (with outliers above RM 10M) into an
+approximately symmetric distribution centered around a median of **RM
+`r format(round(exp(median(q1$log_price))), big.mark = ",")`**
+(`log_price` = **`r round(median(q1$log_price), 2)`**).
 
 ### Step 5: Q2 dataset (clustering, one row per district)
 
@@ -251,95 +334,126 @@ make_q2 <- function(start_year, end_year) {
       price_growth = (median_psm[year == end_year] /
                         median_psm[year == start_year])^
         (1 / (end_year - start_year)) - 1,
-      .groups = "drop") %>%
-    mutate(log_volume    = log(volume),
-           volume_scaled = as.numeric(scale(log_volume)),
-           growth_scaled = as.numeric(scale(price_growth)))
+      .groups = "drop"
+    ) %>%
+    mutate(
+      log_volume    = log(volume),
+      volume_scaled = as.numeric(scale(log_volume)),
+      growth_scaled = as.numeric(scale(price_growth))
+    )
 }
 
-q2     <- make_q2(2021, 2025)
-q2_alt <- make_q2(2022, 2024)
+q2 <- make_q2(2021, 2025)
 stopifnot(!anyNA(q2$price_growth))
+q2 %>% arrange(desc(volume)) %>% kable(digits = 3, caption = "Window 2021-2025")
 
-kable(arrange(q2, desc(volume)), digits = 3, caption = "Window 2021-2025")
-kable(arrange(q2_alt, desc(volume)), digits = 3, caption = "Window 2022-2024")
 ```
 
-```{r q2-plot, fig.height=4}
-ggplot(q2, aes(volume, price_growth, label = district)) +
-  geom_point(size = 3) + geom_text(vjust = -0.8, size = 3) +
-  scale_x_log10() +
-  labs(x = "Total transactions (log scale)", y = "Annual price growth",
-       title = "Volume vs price growth by district (2021-2025)")
+```{r q2-scatter, fig.height=5, fig.width=8}
+ggplot(q2, aes(x = volume, y = price_growth, label = district)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey60", linewidth = 0.6) +
+  geom_point(aes(color = price_growth >= 0), size = 3.5, alpha = 0.9, show.legend = FALSE) +
+  scale_color_manual(values = c("TRUE" = "#2A8C7A", "FALSE" = "#D95F02")) +
+  geom_text_repel(
+    size = 3.5,
+    color = "#263445",
+    box.padding = 0.4,
+    point.padding = 0.3,
+    min.segment.length = 0.2,
+    seed = 42
+  ) +
+  scale_x_log10(
+    labels = scales::comma,
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(accuracy = 1), #to conver into %
+    breaks = seq(-0.02, 0.06, by = 0.02),
+    expand = expansion(mult = c(0.10, 0.15))
+  ) +
+  labs(
+    title = "Higher Transaction Volume Aligns With Stronger Price Growth",
+    subtitle = "Annualised median price growth vs. total volume across Selangor districts (2021–2025)",
+    x = "Total Transactions",
+    y = "Annualised Median Price Growth"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14, color = "#263445"),
+    plot.subtitle = element_text(size = 10, color = "grey40"),
+    axis.title = element_text(face = "bold", color = "#333333"),,
+    plot.title.position = "plot",
+  )
+
 ```
 
-**What I did:** The transaction records were aggregated to one row per
-district, containing the total transaction volume and the compound
-annual growth rate of the median price per square metre.
+**What I did:** The transaction records were aggregated into one row per
+district, containing the total transaction volume and the Compound
+Annual Growth Rate (CAGR) of the median property price per square metre.
+I then applied a logarithmic transformation to transaction volume and
+Z-score standardisation to both variables before using them for K-Means
+clustering.
 
 **Why:**
 
-- *Unit of analysis.* Clustering compares districts rather than
-  individual transactions; hence the data must be aggregated at the
+- *Unit of analysis:* Clustering compares districts rather than
+  individual transactions, so the data must be aggregated at the
   district level.
-- *Transaction volume.* The total number of transactions was used as a
-  measure of market activity.
-- *Price growth.* The compound annual change in the *median* price per
-  sq.m between the start and end year was used. The median is less
-  sensitive to a small number of very expensive transactions, and price
-  per sq.m allows districts to be compared irrespective of property
-  size.
-- *Logarithm and scaling.* Transaction volume differs by orders of
-  magnitude between districts (tens of thousands in Petaling compared
-  with fewer than one thousand in Sabak Bernam). Without a logarithmic
-  transformation, volume would dominate the K-Means distance
-  calculation. Standardisation places volume and growth on a comparable
-  scale, as K-Means is based on Euclidean distance.
-- *Alternative time window.* The monthly counts in Stage 1 indicated
-  months with substantially fewer records, particularly in early 2021
-  and from late 2024 onwards. A second dataset covering 2022-2024 was
-  therefore constructed to assess whether the results are sensitive to
-  the choice of window.
+- *Transaction volume:* The total number of transactions was used to
+  represent property market activity in each district.
+- *Price growth*: CAGR was used to measure the annualised change in
+  **median** price per square metre between the starting and ending
+  years. The median is less affected by extremely expensive
+  transactions, while price per square metre allows comparisons across
+  properties of different sizes.
+- *Logarithmic transformation*: Transaction volume varies considerably
+  between districts, with tens of thousands of transactions in Petaling
+  compared with fewer than one thousand in Sabak Bernam. Log
+  transformation reduces the effect of this large difference and helps
+  reduce skewness in transaction volume.
+- *Z-score standardisation*: Z-score is used to standardise log
+  transaction volume and price growth based on their mean and standard
+  deviation. Since K-Means uses Euclidean distance to group similar
+  districts, standardisation ensures both variables are on a comparable
+  scale and prevents one variable from dominating simply because of its
+  numerical scale.
 
-**Result:** The two tables above allow the sensitivity of the district
-ranking to the chosen window to be assessed. The selected window is
-stated as an assumption of the analysis and should be agreed upon before
-clustering is performed.
+**Result:** Across the **`r nrow(q2)` Selangor districts** (2021–2025),
+higher transaction volume generally aligns with stronger price growth,
+forming clear groupings for K-Means clustering. **Petaling** leads in
+both volume (\>30,000) and growth
+(`r sprintf("%+.1f%%", q2$price_growth[q2$district == "Petaling"] * 100)`),
+followed by a mid-tier group (**Hulu Langat**, **Klang**, **Gombak**,
+**Sepang**, and **Kuala Langat**) growing between 0% and 2%. Conversely,
+low-volume districts **Sabak Bernam**
+(`r sprintf("%+.1f%%", q2$price_growth[q2$district == "Sabak Bernam"] * 100)`)
+and **Kuala Selangor**
+(`r sprintf("%+.1f%%", q2$price_growth[q2$district == "Kuala Selangor"] * 100)`)
+experienced slight price declines, while **Hulu Selangor** emerges as a
+distinct outlier with strong growth
+(`r sprintf("%+.1f%%", q2$price_growth[q2$district == "Hulu Selangor"] * 100)`)
+despite moderate transaction volume.
 
 ### Step 6: Before and after summary
 
 ```{r summary}
 s1_log <- read.csv("stage1_cleaning_log.csv")
 kable(s1_log, caption = "Rows removed at each Stage 1 step")
-
 s1 <- readRDS("stage1_clean.rds")
+
 count_na <- function(d) sum(is.na(d))
 summary_tbl <- tibble(
   dataset = c("Raw (after reading)", "Stage 1 clean", "Q1 final", "Q2 final"),
   rows    = c(s1_log$rows_before[1], nrow(s1), nrow(q1), nrow(q2)),
-  columns = c(13, ncol(s1), ncol(q1), ncol(q2)),
-  missing_cells = c(NA, count_na(s1), count_na(q1), count_na(q2)))
+  columns = c(13, ncol(s1), ncol(q1), ncol(q2)))
 kable(summary_tbl, caption = "Dimensions: raw vs final")
-
-summary(q1$price)
 ```
-
-**What I did:** compared the raw and final datasets.
-
-**Why:** it shows how much cleaning changed the data, and that the final
-data matches the research design. The raw file has
-`r format(s1_log$rows_before[1], big.mark = ",")` rows, which exceeds
-the 100,000-row requirement. The cleaned Q1 dataset keeps
-`r format(nrow(q1), big.mark = ",")` rows (about
-`r round(100 * nrow(q1) / s1_log$rows_before[1], 1)`% of the raw data).
 
 ### Output files
 
 ```{r save, eval=FALSE}
 saveRDS(q1, "q1_regression.rds");  write.csv(q1, "q1_regression.csv", row.names = FALSE)
 saveRDS(q2, "q2_district.rds");    write.csv(q2, "q2_district.csv", row.names = FALSE)
-write.csv(q2_alt, "q2_district_2022_2024.csv", row.names = FALSE)
-write.csv(yearly, "q2_yearly.csv", row.names = FALSE)
+# write.csv(yearly, "q2_yearly.csv", row.names = FALSE)
 write.csv(summary_tbl, "stage2_summary.csv", row.names = FALSE)
 ```
 

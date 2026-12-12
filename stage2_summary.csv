@@ -1,5 +1,5 @@
-"dataset","rows","columns","missing_cells"
-"Raw (after reading)",115890,13,NA
-"Stage 1 clean",113972,15,154714
-"Q1 final",113972,9,0
-"Q2 final",9,6,0
+"dataset","rows","columns"
+"Raw (after reading)",115890,13
+"Stage 1 clean",113972,15
+"Q1 final",113972,9
+"Q2 final",9,6
